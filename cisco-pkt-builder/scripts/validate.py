@@ -8,7 +8,8 @@ import sys
 import xml.etree.ElementTree as ET
 from common import PACKAGE, load_spec, local_path
 
-MODELS = {"router": "2911", "switch": "2960-24TT", "pc": "PC-PT", "server": "Server-PT"}
+MODELS = {"router": "2911", "switch": "2960-24TT", "pc": "PC-PT", "server": "Server-PT",
+          "wireless_router": "Linksys-WRT300N", "laptop": "Laptop-PT"}
 
 def require(condition, message):
     if not condition:
@@ -51,6 +52,9 @@ def ports(model, serial=False):
         return {f"GigabitEthernet0/{i}" for i in range(3)} | ({"Serial0/0/0", "Serial0/0/1"} if serial else set())
     if model == "2960-24TT":
         return {f"FastEthernet0/{i}" for i in range(1, 25)} | {"GigabitEthernet0/1", "GigabitEthernet0/2"}
+    if model == "Linksys-WRT300N":
+        # Port names used by Packet Tracer's WRT300N: WAN "Internet", LAN "Ethernet 1".."4".
+        return {"Internet"} | {f"Ethernet {i}" for i in range(1, 5)}
     return {"FastEthernet0"}
 
 def address(value):
@@ -64,6 +68,54 @@ def vlan(value):
     require(str(n) == str(value) and 1 <= n <= 4094, f"VLAN tidak valid: {value}")
     return n
 
+def wireless_settings(d, name):
+    """Validate and canonicalise GUI-side wireless settings (WRT300N / laptop)."""
+    raw = d.get("wireless")
+    require(isinstance(raw, dict), f"{name}: wireless harus mapping")
+    keys(raw, "ssid lan dhcp dhcp_start dhcp_end dns internet gateway channel", f"{name}.wireless")
+    ssid = raw.get("ssid")
+    require(isinstance(ssid, str) and 1 <= len(ssid) <= 32 and re.fullmatch(r"[\w .-]+", ssid),
+            f"{name}.wireless: ssid tidak valid")
+    out = {"ssid": ssid, "dhcp": raw.get("dhcp", d["type"] == "wireless_router"),
+           "channel": raw.get("channel", 6)}
+    require(type(out["dhcp"]) is bool, f"{name}.wireless: dhcp harus boolean")
+    require(type(out["channel"]) is int and 1 <= out["channel"] <= 11,
+            f"{name}.wireless: channel harus 1-11")
+    if d["type"] == "wireless_router":
+        require("lan" in raw, f"{name}.wireless: lan wajib pada wireless_router")
+        lan = address(raw["lan"])
+        require(lan.network.prefixlen <= 30, f"{name}.wireless: lan terlalu kecil")
+        out["lan"] = str(lan)
+        network = lan.network
+        as_ip = lambda value: address(value if "/" in str(value) else str(value) + "/32")
+        offset = 2 if network.network_address + 2 != lan.ip else 3
+        start = as_ip(raw["dhcp_start"]) if "dhcp_start" in raw else ip.IPv4Interface(f"{network.network_address + offset}/{lan.network.prefixlen}")
+        end = as_ip(raw["dhcp_end"]) if "dhcp_end" in raw else ip.IPv4Interface(f"{network.broadcast_address - 1}/{lan.network.prefixlen}")
+        if out["dhcp"]:
+            for label, value in (("dhcp_start", start), ("dhcp_end", end)):
+                require(value.ip in network and value.ip != lan.ip
+                        and value.ip not in (network.network_address, network.broadcast_address),
+                        f"{name}.wireless: {label} di luar LAN")
+            require(start.ip <= end.ip, f"{name}.wireless: dhcp_start harus sebelum dhcp_end")
+        out["dhcp_start"] = str(start.ip)
+        out["dhcp_end"] = str(end.ip)
+        if "dns" in raw:
+            out["dns"] = str(ip.IPv4Address(raw["dns"]))
+        if "gateway" in raw:
+            out["gateway"] = str(ip.IPv4Address(raw["gateway"]))
+        if "internet" in raw:
+            wan = address(raw["internet"])
+            require(wan.network != network, f"{name}.wireless: internet tidak boleh satu subnet dengan lan")
+            out["internet"] = str(wan)
+            require("gateway" in out and ip.IPv4Address(out["gateway"]) in wan.network,
+                    f"{name}.wireless: gateway harus berada di subnet internet")
+    else:
+        require("lan" not in raw and "internet" not in raw and "dhcp_start" not in raw and "dhcp_end" not in raw,
+                f"{name}.wireless: field LAN/WAN hanya untuk wireless_router")
+        if not out["dhcp"]:
+            require("ip" in d, f"{name}: wireless statis memerlukan ip")
+    return out
+
 def normalize(spec):
     s = copy.deepcopy(spec)
     keys(s, "name devices links", "spec")
@@ -72,7 +124,7 @@ def normalize(spec):
     require(isinstance(s.get("links", []), list), "links harus list")
     devices, used_ips = {}, {}
     for i, d in enumerate(s["devices"]):
-        keys(d, "id type model position interfaces config vlans ports ip gateway dns module subinterfaces services", "device")
+        keys(d, "id type model position interfaces config vlans ports ip gateway dns module subinterfaces services wireless", "device")
         name = token(d.get("id"), "device.id")
         require(name not in devices, f"ID ganda: {name}")
         require(d.get("type") in MODELS, f"{name}: tipe tidak didukung")
@@ -92,7 +144,7 @@ def normalize(spec):
             require(d["type"] == "router", "interfaces IPv4 MVP hanya untuk router; gunakan ip untuk PC/server")
             address(a)
             d["interfaces"][p] = a
-        if d["type"] in ("pc", "server"):
+        if d["type"] in ("pc", "server", "laptop"):
             require(not d.get("vlans") and not d.get("ports") and not d.get("config"), f"{name}: konfigurasi IOS tidak berlaku pada host")
             if "ip" in d:
                 a = address(d["ip"])
@@ -105,9 +157,19 @@ def normalize(spec):
                 require("ip" in d, f"{name}: dns memerlukan ip")
                 require(isinstance(d["dns"], str), f"{name}: dns harus alamat IPv4")
                 ip.IPv4Address(d["dns"])
+            if d["type"] == "laptop":
+                require("wireless" in d, f"{name}: laptop memerlukan wireless.ssid")
+                d["wireless"] = wireless_settings(d, name)
+        elif d["type"] == "wireless_router":
+            require(not d.get("vlans") and not d.get("ports") and not d.get("config"),
+                    f"{name}: konfigurasi IOS tidak berlaku pada wireless_router")
+            require("ip" not in d and "gateway" not in d and "dns" not in d,
+                    f"{name}: gunakan wireless.lan / wireless.internet untuk WRT300N")
+            d["wireless"] = wireless_settings(d, name)
         else:
             require("ip" not in d and "gateway" not in d, f"{name}: gunakan interfaces untuk router")
             require("dns" not in d, f"{name}: dns hanya untuk PC/server")
+            require("wireless" not in d, f"{name}: wireless hanya untuk perangkat nirkabel")
         records = {}
         if "services" in d:
             require(d["type"] == "server", f"{name}: services hanya untuk server")
@@ -164,8 +226,13 @@ def normalize(spec):
                         f"{name}: hanya satu subinterface native per parent {parent}")
                 native_parents.add(parent)
             d["subinterfaces"][sub_name] = {"ip": ip_value, "vlan": vlan_id, "native": native}
+        wireless_ips = []
+        if d["type"] == "wireless_router":
+            wireless_ips = [d["wireless"]["lan"]]
+            if "internet" in d["wireless"]:
+                wireless_ips.append(d["wireless"]["internet"])
         for a in (list(d["interfaces"].values()) + ([d["ip"]] if "ip" in d else [])
-                  + [sub["ip"] for sub in d["subinterfaces"].values()]):
+                  + [sub["ip"] for sub in d["subinterfaces"].values()] + wireless_ips):
             host = str(address(a).ip)
             require(host not in used_ips, f"IP ganda {host}: {used_ips.get(host)} dan {name}")
             used_ips[host] = name
@@ -225,7 +292,8 @@ def normalize(spec):
             keys(r, "network next_hop", "static route")
             ip.IPv4Network(r["network"])
             hop = ip.IPv4Address(r["next_hop"])
-            require(any(hop in address(a).network and hop != address(a).ip for a in d["interfaces"].values()), f"{name}: next hop tidak terhubung langsung")
+            local_addresses = list(d["interfaces"].values()) + [sub["ip"] for sub in d["subinterfaces"].values()]
+            require(any(hop in address(a).network and hop != address(a).ip for a in local_addresses), f"{name}: next hop tidak terhubung langsung")
         require(isinstance(config.get("dhcp", []), list), "dhcp harus list")
         pools = set()
         for p in config.get("dhcp", []):
@@ -329,7 +397,7 @@ def validate_xml(data):
             memory_ids.add(value)
         device_refs[sid] = d.findtext("WORKSPACE/LOGICAL/DEV_ADDR")
         actual = []
-        if model in ("PC-PT", "Server-PT"):
+        if model in ("PC-PT", "Server-PT", "Laptop-PT", "Linksys-WRT300N"):
             actual = [p.findtext("IP") for p in d.iter("PORT")]
         else:
             for line in d.findall("ENGINE/RUNNINGCONFIG/LINE"):

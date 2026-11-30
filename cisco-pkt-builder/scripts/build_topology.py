@@ -118,7 +118,8 @@ def ios_config(d, spec):
         n = ip.IPv4Network(pool["network"])
         excluded = set(pool.get("excluded", [])) | {pool["gateway"]}
         for dev in spec["devices"]:
-            for a in list(dev["interfaces"].values()) + ([dev["ip"]] if "ip" in dev else []):
+            for a in (list(dev["interfaces"].values()) + ([dev["ip"]] if "ip" in dev else [])
+                      + [sub["ip"] for sub in dev.get("subinterfaces", {}).values()]):
                 if address(a).ip in n:
                     excluded.add(str(address(a).ip))
         lines += [f"ip dhcp excluded-address {a}" for a in sorted(excluded, key=ip.IPv4Address)]
@@ -154,6 +155,82 @@ def clean_model(data):
                 if e.tag in ("POOLS", "NAMESERVER-DATABASE", "USERS", "CLIENTS", "ACCOUNTS"):
                     e.clear()
     return ET.tostring(root)
+
+def configure_wireless(el, d):
+    """Apply GUI-side wireless settings.
+
+    WRT300N and Laptop-PT have no IOS CLI: Packet Tracer associates wireless
+    clients by matching SSID at runtime, so no <LINK> is written for them.
+    Donor leases/pools are replaced, never inherited.
+    """
+    eng = el.find("ENGINE")
+    w = d["wireless"]
+    ssid = w["ssid"]
+    if d["type"] == "wireless_router":
+        lan = address(w["lan"])
+        set_text(eng, "LAN_IP_ADDRESS", str(lan.ip))
+        set_text(eng, "LAN_SUBNET_MASK", str(lan.netmask))
+        if "internet" in w:
+            wan = address(w["internet"])
+            set_text(eng, "INTERNET_CONNECTION_TYPE", "2")
+            set_text(eng, "INTERNET_IP_ADDRESS", str(wan.ip))
+            set_text(eng, "INTERNET_SUBNET_MASK", str(wan.netmask))
+            set_text(eng, "DEFAULT_GATEWAY", w.get("gateway", ""))
+            for port in el.iter("PORT"):
+                if port.find("IP") is not None:
+                    set_text(port, "IP", str(wan.ip))
+                    set_text(port, "SUBNET", str(wan.netmask))
+                    set_text(port, "PORT_GATEWAY", w.get("gateway", ""))
+                    break
+        common = eng.find("WIRELESS_SERVER/WIRELESS_COMMON")
+        if common is not None:
+            set_text(common, "SSID", ssid)
+            set_text(common, "STANDARD_CHANNEL", str(w["channel"]))
+        set_text(eng, "SSID_BROADCAST_ENABLED", "1")
+        dhcp = eng.find("DHCP_SERVER")
+        if dhcp is not None:
+            set_text(dhcp, "ENABLED", "1" if w["dhcp"] else "0")
+            pools = dhcp.find("POOLS")
+            if pools is not None:
+                pools.clear()
+                if w["dhcp"]:
+                    pool = ET.SubElement(pools, "POOL")
+                    for tag, value in (("NAME", "labPool"),
+                                       ("NETWORK", str(lan.network.network_address)),
+                                       ("MASK", str(lan.netmask)),
+                                       ("DEFAULT_ROUTER", str(lan.ip)),
+                                       ("START_IP", w["dhcp_start"]),
+                                       ("END_IP", w["dhcp_end"]),
+                                       ("DNS_SERVER", w.get("dns", "0.0.0.0")),
+                                       ("MAX_USERS", "50"),
+                                       ("LEASE_TIME", "86400000")):
+                        ET.SubElement(pool, tag).text = value
+                    ET.SubElement(pool, "DHCP_POOL_LEASES")
+        return
+    client = eng.find("WIRELESS_CLIENT")
+    if client is None:
+        return
+    common = client.find("WIRELESS_COMMON")
+    if common is not None:
+        set_text(common, "SSID", ssid)
+        set_text(common, "STANDARD_CHANNEL", str(w["channel"]))
+    profiles = client.findall("PROFILES/WIRELESS_PROFILE")
+    current = client.find("CURRENT_PROFILE/WIRELESS_PROFILE")
+    if current is not None:
+        profiles.append(current)
+    for profile in profiles:
+        set_text(profile, "SSID", ssid)
+        set_text(profile, "NAME", ssid)
+        set_text(profile, "CHANNEL", str(w["channel"]))
+        if w["dhcp"]:
+            set_text(profile, "DHCP_ENABLED", "1")
+        else:
+            a = address(d["ip"])
+            for tag, value in (("DHCP_ENABLED", "0"), ("IP_ADDRESS", str(a.ip)),
+                               ("SUBNET_MASK", str(a.netmask)),
+                               ("DEFAULT_GATEWAY", d.get("gateway", "")),
+                               ("DNS", d.get("dns", ""))):
+                set_text(profile, tag, value)
 
 def configure_services(eng, services):
     """Apply explicit service policy; never inherit donor pages or records."""
@@ -202,10 +279,10 @@ def build(spec, template_dir=None):
     clean_seed(lab.base)
     ids, configs, addresses = {}, {}, {}
     for index, d in enumerate(s["devices"]):
-        host = d["type"] in ("pc", "server")
+        host = d["type"] in ("pc", "server", "laptop", "wireless_router")
         cli = None if host else ios_config(d, s)
         nic = None
-        if "ip" in d:
+        if "ip" in d and not (d["type"] == "laptop" and "wireless" in d):
             a = address(d["ip"])
             nic = (str(a.ip), str(a.netmask), d.get("gateway", ""))
         ids[d["id"]] = lab.add_device(d["model"], d["id"], *d["position"], ios_config=cli, pc_ip=nic)
@@ -220,16 +297,19 @@ def build(spec, template_dir=None):
         addresses[d["id"]] = (dev, port_addresses)
         set_text(eng, "SYS_NAME", d["id"])
         if host:
-            set_text(eng, "GATEWAY", d.get("gateway", ""))
-            if d.get("dns"):
-                port = el.find(".//PORT")
-                set_text(port, "PORT_DNS", d["dns"])
-                dns_client = eng.find("DNS_CLIENT")
-                if dns_client is None:
-                    dns_client = ET.SubElement(eng, "DNS_CLIENT")
-                set_text(dns_client, "SERVER_IP", d["dns"])
+            if d["type"] != "wireless_router":
+                set_text(eng, "GATEWAY", d.get("gateway", ""))
+                if d.get("dns"):
+                    port = el.find(".//PORT")
+                    set_text(port, "PORT_DNS", d["dns"])
+                    dns_client = eng.find("DNS_CLIENT")
+                    if dns_client is None:
+                        dns_client = ET.SubElement(eng, "DNS_CLIENT")
+                    set_text(dns_client, "SERVER_IP", d["dns"])
             if d["type"] == "server":
                 configure_services(eng, d["services"])
+            if "wireless" in d:
+                configure_wireless(el, d)
         else:
             configs[d["id"]] = "\n".join(cli) + "\n"
             # Keep initial config and persistent config aligned.
@@ -275,7 +355,8 @@ def summary(s):
         for p, a in d["interfaces"].items():
             lines += [f"| {d['id']} | {p} | {a} | — |"]
         if "ip" in d:
-            lines += [f"| {d['id']} | FastEthernet0 | {d['ip']} | {d.get('gateway', '—')} |"]
+            port = "Wireless" if "wireless" in d else "FastEthernet0"
+            lines += [f"| {d['id']} | {port} | {d['ip']} | {d.get('gateway', '—')} |"]
     subinterfaces = [(d["id"], name, sub) for d in s["devices"]
                      for name, sub in d.get("subinterfaces", {}).items()]
     if subinterfaces:
@@ -287,6 +368,15 @@ def summary(s):
         lines += ["", "## Layanan Server", "", "| Server | HTTP | HTTPS | DNS A-record |", "|---|---|---|---|"]
         lines += [f"| {dev} | {'ya' if svc['http'] else 'tidak'} | {'ya' if svc['https'] else 'tidak'} | {len(svc['dns'])} |"
                   for dev, svc in servers]
+    wireless = [(d["id"], d["type"], d["wireless"]) for d in s["devices"] if "wireless" in d]
+    if wireless:
+        lines += ["", "## Wireless", "", "| Device | Peran | SSID | LAN | Internet | DHCP | Channel |",
+                  "|---|---|---|---|---|---|---|"]
+        for dev, dtype, w in wireless:
+            lines.append(f"| {dev} | {'AP' if dtype == 'wireless_router' else 'Client'} | {w['ssid']} | "
+                         f"{w.get('lan', '—')} | {w.get('internet', '—')} | "
+                         f"{'ya' if w['dhcp'] else 'tidak'} | {w['channel']} |")
+        lines += ["", "Asosiasi wireless memakai SSID yang sama; Packet Tracer tidak membuat <LINK> untuk klien nirkabel."]
     lines += ["", "| Dari | Ke | Kabel |", "|---|---|---|"]
     lines += [f"| {l['from']} | {l['to']} | {l['cable']} |" for l in s["links"]]
     bgp = [d for d in s["devices"] if "bgp" in d["config"]]

@@ -1,0 +1,150 @@
+{
+  "name": "skenario-b",
+  "devices": [
+    {
+      "id": "R_JAKARTA",
+      "type": "router",
+      "position": [
+        300,
+        300
+      ],
+      "interfaces": {
+        "Gi0/0": "192.168.10.1/24",
+        "Se0/0/0": "10.10.10.1/30"
+      },
+      "module": "HWIC-2T",
+      "config": {
+        "bgp": {
+          "asn": 100,
+          "networks": [
+            "192.168.10.0/24"
+          ],
+          "neighbors": [
+            {
+              "ip": "10.10.10.2",
+              "remote_as": 200
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "R_SAMPIT",
+      "type": "router",
+      "position": [
+        1300,
+        300
+      ],
+      "interfaces": {
+        "Gi0/0": "192.168.20.1/24",
+        "Se0/0/0": "10.10.10.2/30"
+      },
+      "module": "HWIC-2T",
+      "config": {
+        "bgp": {
+          "asn": 200,
+          "networks": [
+            "192.168.20.0/24"
+          ],
+          "neighbors": [
+            {
+              "ip": "10.10.10.1",
+              "remote_as": 100
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "SW_JAKARTA",
+      "type": "switch",
+      "position": [
+        300,
+        550
+      ],
+      "vlans": {
+        "1": "default"
+      },
+      "ports": {
+        "Gi0/1": {
+          "mode": "access",
+          "vlan": 1
+        },
+        "Fa0/2": {
+          "mode": "access",
+          "vlan": 1
+        }
+      }
+    },
+    {
+      "id": "SW_SAMPIT",
+      "type": "switch",
+      "position": [
+        1300,
+        550
+      ],
+      "vlans": {
+        "1": "default"
+      },
+      "ports": {
+        "Gi0/1": {
+          "mode": "access",
+          "vlan": 1
+        },
+        "Fa0/2": {
+          "mode": "access",
+          "vlan": 1
+        }
+      }
+    },
+    {
+      "id": "PC0",
+      "type": "pc",
+      "position": [
+        300,
+        780
+      ],
+      "ip": "192.168.10.10/24",
+      "gateway": "192.168.10.1"
+    },
+    {
+      "id": "PC1",
+      "type": "pc",
+      "position": [
+        1300,
+        780
+      ],
+      "ip": "192.168.20.10/24",
+      "gateway": "192.168.20.1"
+    }
+  ],
+  "links": [
+    {
+      "from": "R_JAKARTA:Gi0/0",
+      "to": "SW_JAKARTA:Gi0/1",
+      "cable": "straight"
+    },
+    {
+      "from": "SW_JAKARTA:Fa0/2",
+      "to": "PC0:FastEthernet0",
+      "cable": "straight"
+    },
+    {
+      "from": "R_SAMPIT:Gi0/0",
+      "to": "SW_SAMPIT:Gi0/1",
+      "cable": "straight"
+    },
+    {
+      "from": "SW_SAMPIT:Fa0/2",
+      "to": "PC1:FastEthernet0",
+      "cable": "straight"
+    },
+    {
+      "from": "R_JAKARTA:Se0/0/0",
+      "to": "R_SAMPIT:Se0/0/0",
+      "cable": "serial",
+      "dce": "from",
+      "clock_rate": 64000
+    }
+  ]
+}

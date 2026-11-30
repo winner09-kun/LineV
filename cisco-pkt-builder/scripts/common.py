@@ -18,8 +18,16 @@ def local_path(value, workspace, *, exists=False):
 
 def load_spec(path):
     text = path.read_text(encoding="utf-8-sig")
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"Kunci JSON ganda: {key}")
+            result[key] = value
+        return result
+
     try:
-        return json.loads(text)
+        return json.loads(text, object_pairs_hook=unique_object)
     except json.JSONDecodeError:
         try:
             import yaml

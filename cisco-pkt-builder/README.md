@@ -1,6 +1,6 @@
 # Cisco Packet Tracer builder
 
-Paket skill dari PRD versi 0.1 untuk mengubah deskripsi jaringan melalui agent menjadi YAML, XML, dan `.pkt`. Paket ini menghasilkan lab LAN, VLAN/trunk, routing statis, OSPF, eBGP dasar melalui serial, dan DHCP router. **Status: kandidat MVP; pembukaan LAN/BGP terverifikasi pada PT 9.0.0 Windows; konektivitas belum.**
+Paket skill dari PRD versi 0.1 untuk mengubah deskripsi jaringan melalui agent menjadi YAML, XML, dan `.pkt`. Paket ini menghasilkan lab LAN, VLAN/trunk, routing statis, OSPF, eBGP dasar melalui serial, DHCP router, serta wireless WRT300N/Laptop-PT berbasis SSID. **Status: kandidat MVP; pembukaan LAN/BGP terverifikasi pada PT 9.0.0 Windows; konektivitas dan asosiasi wireless belum.**
 
 ## Menjalankan
 
@@ -140,7 +140,7 @@ Pemeriksa membaca `.pkt` aktual, `topology.json` dan `configs/*.txt`. XML sampin
 
 Top-level: `name`, `devices`, `links`. Nama memakai huruf awal, lalu huruf/angka/underscore/hyphen, maksimum 63 karakter. Field asing ditolak agar fitur tidak hilang diam-diam. Input JSON juga didukung.
 
-Perangkat memerlukan `id`, `type`; `model` dan `position: [x, y]` opsional. Model MVP: router `2911`, switch `2960` atau `2960-24TT`, pc `PC-PT`, server `Server-PT`. Koordinat 0–3800. Default posisi grid dengan jarak 220 × 200. Maksimum 100 perangkat.
+Perangkat memerlukan `id`, `type`; `model` dan `position: [x, y]` opsional. Model MVP: router `2911`, switch `2960` atau `2960-24TT`, pc `PC-PT`, server `Server-PT`, wireless router `Linksys-WRT300N`, laptop `Laptop-PT`. Koordinat 0–3800. Default posisi grid dengan jarak 220 × 200. Maksimum 100 perangkat.
 
 - Router: `interfaces: {Gi0/0: 192.168.10.1/24}`. Port Gi0/0 sampai Gi0/2. Tambahkan `module: HWIC-2T` untuk Se0/0/0 dan Se0/0/1 pada slot 0 router 2911. Bootstrap mengambil modul dari sampel lokal jika diperlukan; jika tidak ditemukan, build berhenti dengan pesan yang jelas.
 - Subinterface 802.1Q: `subinterfaces: {Gi0/1.10: 192.168.20.1/24, Gi0/1.20: {ip: 192.168.30.1/24, native: true}}`. Hanya router dan port Ethernet; nomor VLAN diambil dari angka setelah titik. Maksimum satu subinterface `native` per parent. Parent otomatis mendapat `no shutdown`. Ini routing antar-VLAN; port switch di sisi lain tetap harus trunk yang membawa VLAN terkait. Jalur antar-VLAN belum diprediksi oleh audit.
@@ -198,6 +198,26 @@ Contoh server dengan layanan eksplisit:
 ```
 
 Build menyalakan `HTTP_SERVER`/`HTTPS_SERVER`, menulis record `A-REC` ke `NAMESERVER-DATABASE`, dan mengisi DNS resolver pada NIC host. PC dapat membuka `http://192.168.20.11` atau `http://srv1.lab` bila rutenya tersedia. Audit memeriksa status HTTP/HTTPS/DNS dan record A; DNS TTL memakai 86400. Pengaktifan layanan diverifikasi pada XML dan audit, bukan dengan membuka browser di PT; uji GUI tetap diperlukan. Layanan email/FTP/TFTP/AAA dan record CNAME/AAAA/NS/SOA belum didukung.
+
+Contoh WRT300N sebagai access point (kabel ke port `Ethernet 1`, klien berasosiasi lewat SSID), dan laptop klien statis:
+
+```yaml
+- id: AP1
+  type: wireless_router
+  wireless:
+    ssid: LabWifi
+    lan: 192.168.1.2/26
+    dhcp: false
+    channel: 6
+- id: LAP1
+  type: laptop
+  ip: 192.168.1.10/26
+  gateway: 192.168.1.1
+  dns: 192.168.1.53
+  wireless: {ssid: LabWifi, channel: 6, dhcp: false}
+```
+
+`wireless.lan` menetapkan `LAN_IP_ADDRESS`/mask; `wireless.internet` + `wireless.gateway` menetapkan sisi WAN statis bila WRT dipakai sebagai router, bukan AP. Port WRT yang tersedia: `Internet`, `Ethernet 1`–`Ethernet 4`. Klien wireless tidak memakai entri `links`; Packet Tracer mengasosiasikannya saat runtime berdasarkan SSID. Audit tidak memprediksi jalur wireless dan build tidak membuktikan asosiasi/GUI.
 
 ## Contoh
 
@@ -268,7 +288,7 @@ Bootstrap diuji memakai contoh bawaan instalasi **9.0.0**. Sampel dapat berasal 
 
 Validasi mencakup XML well-formed, model/port, nama/ID, IP ganda, gateway, VLAN, link yatim, port ganda, field asing, integritas codec dan round-trip. Validasi ini tidak membuktikan konektivitas, route convergence, atau penerapan konfigurasi oleh PT. Lihat `ACCEPTANCE.md` untuk hasil terukur dan pekerjaan yang tersisa.
 
-NAT, impor/modifikasi otomatis sembarang `.pkt`, IPv6, SVI pada switch, wireless/IoT/ASA, layanan server selain HTTP/HTTPS dan DNS A-record, dan `.pka` belum tersedia. Subinterface 802.1Q hanya untuk router 2911; SVI switch, NAT dan IPv6 tetap di luar cakupan. Untuk mengedit lab hasil skill, ubah YAML atau `topology.json`, lalu bangun ulang. Decode file lain dapat digunakan untuk inspeksi; encoder hanya menerima model MVP. Tidak ada fallback JavaScript yang diklaim bekerja tanpa uji API PT.
+NAT, impor/modifikasi otomatis sembarang `.pkt`, IPv6, SVI pada switch, IoT/ASA, layanan server selain HTTP/HTTPS dan DNS A-record, dan `.pka` belum tersedia. Wireless dibatasi pada WRT300N + Laptop-PT (SSID/channel/DHCP dasar); WPA/WEP, RADIUS, dan verifikasi asosiasi runtime belum tersedia. Subinterface 802.1Q hanya untuk router 2911; SVI switch, NAT dan IPv6 tetap di luar cakupan. Untuk mengedit lab hasil skill, ubah YAML atau `topology.json`, lalu bangun ulang. Decode file lain dapat digunakan untuk inspeksi; encoder hanya menerima model MVP. Tidak ada fallback JavaScript yang diklaim bekerja tanpa uji API PT.
 
 ## Asal kode dan lisensi
 

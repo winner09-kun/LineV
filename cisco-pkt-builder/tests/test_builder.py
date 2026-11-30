@@ -311,6 +311,35 @@ class BuilderTests(unittest.TestCase):
         _, _, configs = build(load_spec(ROOT / "examples/ospf.yaml"))
         self.assertIn(" network 10.0.12.0 0.0.0.3 area 0", configs["R1"])
 
+    def test_static_route_via_subinterface(self):
+        for sub in ("192.168.20.1/24", {"ip": "192.168.20.1/24", "native": True}):
+            with self.subTest(sub=sub):
+                spec = {"name": "route", "devices": [{"id": "R1", "type": "router",
+                    "subinterfaces": {"Gi0/1.10": sub},
+                    "config": {"static_routes": [{"network": "0.0.0.0/0",
+                                                  "next_hop": "192.168.20.2"}]}}]}
+                normalized, xml, configs = build(spec)
+                self.assertIn("ip route 0.0.0.0 0.0.0.0 192.168.20.2", configs["R1"])
+                self.assertEqual(build(normalized)[1], xml)
+                for hop in ("192.168.20.1", "192.168.30.2"):
+                    spec["devices"][0]["config"]["static_routes"][0]["next_hop"] = hop
+                    with self.assertRaisesRegex(ValueError, "next hop tidak terhubung langsung"):
+                        normalize(spec)
+
+    def test_dhcp_excludes_static_subinterface_addresses(self):
+        self.spec["devices"][0]["config"] = {"dhcp": [{
+            "name": "LAN", "network": "192.168.10.0/24", "gateway": "192.168.10.1",
+            "excluded": ["192.168.10.20", "192.168.10.100"]}]}
+        self.spec["devices"].append({"id": "R2", "type": "router", "subinterfaces": {
+            "Gi0/1.10": "192.168.10.20/24",
+            "Gi0/1.20": {"ip": "192.168.10.30/24", "native": True},
+            "Gi0/1.30": "192.168.30.1/24"}})
+        _, _, configs = build(self.spec)
+        excluded = [line for line in configs["R1"].splitlines()
+                    if line.startswith("ip dhcp excluded-address ")]
+        self.assertEqual(excluded, [f"ip dhcp excluded-address 192.168.10.{host}"
+                                   for host in (1, 10, 11, 20, 30, 100)])
+
     def test_static_and_dhcp(self):
         self.spec["devices"][0]["config"] = {
             "static_routes": [{"network": "0.0.0.0/0", "next_hop": "192.168.10.254"}],
@@ -340,6 +369,23 @@ class BuilderTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 write_new(f, b"replaced")
             self.assertEqual(f.read_bytes(), b"original")
+
+    def test_json_duplicate_keys_rejected(self):
+        documents = (
+            '{"name": "one", "name": "two"}',
+            '{"devices": [{"interfaces": {"Gi0/0": "10.0.0.1/24", "Gi0/0": "10.0.1.1/24"}}]}',
+            '{"devices": [{"config": {"dhcp": [{"name": "one", "name": "two"}]}}]}',
+        )
+        with tempfile.TemporaryDirectory(dir=ROOT.parent / "qa") as tmp:
+            p = Path(tmp) / "spec.json"
+            for document in documents:
+                with self.subTest(document=document):
+                    p.write_text(document, encoding="utf-8-sig")
+                    with self.assertRaisesRegex(ValueError, "Kunci JSON ganda"):
+                        load_spec(p)
+            valid = {"devices": [{"id": "R1"}, {"id": "R2"}], "empty": {}}
+            p.write_text(json.dumps(valid), encoding="utf-8-sig")
+            self.assertEqual(load_spec(p), valid)
 
     def test_yaml_duplicate_key(self):
         with tempfile.TemporaryDirectory(dir=ROOT.parent / "qa") as tmp:

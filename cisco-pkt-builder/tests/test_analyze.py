@@ -84,6 +84,40 @@ class AnalyzeTests(unittest.TestCase):
         self.assertNotIn("invalid_gateway", {f["code"] for f in report["findings"]})
         self.assertTrue(any("DHCP" in x for x in report["limitations"]))
 
+    def test_single_vendor_host_port_subnet_check(self):
+        for model in ("PC-PT", "Server-PT"):
+            with self.subTest(model=model):
+                root = ET.fromstring(fixture())
+                dev = root.find("NETWORK/DEVICES/DEVICE")
+                dev.find("ENGINE/TYPE").set("model", model)
+                port = ET.SubElement(ET.SubElement(dev.find("ENGINE"), "MODULE"), "PORT")
+                for k, v in (("TYPE", "eCopperFastEthernet"), ("IP", "192.168.1.2"), ("SUBNET", "255.255.255.0")):
+                    ET.SubElement(port, k).text = v
+                root.find("NETWORK/LINKS/LINK/CABLE/PORT").text = "FastEthernet0"
+                self.assertIn("link_subnet_mismatch", self.codes(ET.tostring(root)))
+                port.find("IP").text = "10.0.0.1"
+                port.find("SUBNET").text = "255.255.255.252"
+                self.assertNotIn("link_subnet_mismatch", self.codes(ET.tostring(root)))
+
+    def test_ambiguous_host_nics_report_mapping_limitation(self):
+        for types in (("eCopperFastEthernet", "eCopperFastEthernet"), ("unknown",), (None,)):
+            with self.subTest(types=types):
+                root = ET.fromstring(fixture())
+                dev = root.find("NETWORK/DEVICES/DEVICE")
+                dev.find("ENGINE/TYPE").set("model", "PC-PT")
+                for kind in types:
+                    port = ET.SubElement(dev, "PORT")
+                    if kind:
+                        ET.SubElement(port, "TYPE").text = kind
+                    ET.SubElement(port, "IP").text = "192.168.1.2"
+                    ET.SubElement(port, "SUBNET").text = "255.255.255.0"
+                root.find("NETWORK/LINKS/LINK/CABLE/PORT").text = "FastEthernet0"
+                report = analyze_xml(ET.tostring(root))
+                self.assertNotIn("link_subnet_mismatch", {f["code"] for f in report["findings"]})
+                self.assertTrue(any("pemetaan NIC" in item for item in report["limitations"]))
+                root.find("NETWORK/LINKS/LINK/CABLE/PORT").text = "NIC1"
+                self.assertNotIn("link_subnet_mismatch", self.codes(ET.tostring(root)))
+
     def test_unknown_schema_and_missing_engine(self):
         with self.assertRaises(ValueError):
             analyze_xml(b"<OTHER/>")

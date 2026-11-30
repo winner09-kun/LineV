@@ -66,6 +66,16 @@ class OfflineCheckTests(unittest.TestCase):
         s["links"] = s["links"][:-1]
         self.assertEqual(predict_paths(s)[0]["status"], "predicted_unreachable")
 
+    def test_gateway_requires_the_cabled_interface(self):
+        spec = normalize({"name": "ports", "devices": [
+            {"id": "R", "type": "router", "interfaces": {"Gi0/0": "192.168.1.1/24", "Gi0/1": "192.168.2.1/24"}},
+            {"id": "A", "type": "pc", "ip": "192.168.1.2/24", "gateway": "192.168.1.1"},
+            {"id": "B", "type": "pc", "ip": "192.168.2.2/24", "gateway": "192.168.2.1"}],
+            "links": [{"from": "A:Fa0", "to": "R:Gi0/1"}, {"from": "B:Fa0", "to": "R:Gi0/0"}]})
+        self.assertEqual(predict_paths(spec)[0]["status"], "predicted_unreachable")
+        spec["links"][0]["to"], spec["links"][1]["to"] = spec["links"][1]["to"], spec["links"][0]["to"]
+        self.assertEqual(predict_paths(spec)[0]["status"], "predicted_reachable")
+
     def test_vlan_is_unknown(self):
         s, xml, configs = build(load_spec(ROOT / "examples/vlan.yaml"))
         report = audit(s, xml, configs)

@@ -10,9 +10,9 @@ from common import local_path
 from pkt_core import decode_bytes
 from pkt_core.errors import PacketTracerError
 
-MODELS = ("2911", "2960-24TT", "PC-PT", "Server-PT")
+MODELS = ("2911", "2960-24TT", "PC-PT", "Server-PT", "Linksys-WRT300N", "Laptop-PT")
 FILES = tuple(m + ".xml" for m in MODELS) + ("network_seed.xml",)
-CACHE_SCHEMA = 2
+CACHE_SCHEMA = 3
 
 def compatible_seed(document):
     """Lab writes save-ref-id links; do not mix them with legacy index-based seeds.

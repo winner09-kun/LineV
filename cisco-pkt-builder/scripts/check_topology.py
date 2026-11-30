@@ -69,15 +69,21 @@ def predict_paths(spec):
     Unsupported routing/VLAN semantics produce unknown, never a pass.
     """
     ds = {d["id"]: d for d in spec["devices"]}
-    hosts = [d for d in ds.values() if d["type"] in ("pc", "server") and "ip" in d]
+    hosts = [d for d in ds.values() if d["type"] in ("pc", "server", "laptop") and "ip" in d]
     unsupported = any(d["vlans"] or d["ports"] or d.get("subinterfaces") or set(d["config"]) - {"bgp"} for d in ds.values())
+    # Asosiasi nirkabel terjadi saat runtime, bukan lewat kabel; jalur wireless
+    # sengaja tidak diprediksi agar tidak dikira hasil ping.
+    unsupported = unsupported or any("wireless" in d for d in ds.values())
     asns = [d["config"]["bgp"]["asn"] for d in ds.values() if "bgp" in d["config"]]
     unsupported = unsupported or len(asns) != len(set(asns))
     l2, bgp = {}, {}
     for link in spec["links"]:
         a, b = (link[k].split(":")[0] for k in ("from", "to"))
-        l2.setdefault(a, set()).add(b)
-        l2.setdefault(b, set()).add(a)
+        # Only flat switches/hosts share an L2 node; router ports stay isolated.
+        ends = [n if ds[n]["type"] in ("switch", "pc", "server") else (n, link[k].split(":")[1])
+                for n, k in ((a, "from"), (b, "to"))]
+        l2.setdefault(ends[0], set()).add(ends[1])
+        l2.setdefault(ends[1], set()).add(ends[0])
         if all("bgp" in ds[n]["config"] for n in (a, b)):
             # normalize() already checked that every configured peer is reciprocal.
             ap, bp = (link[k].split(":")[1] for k in ("from", "to"))
@@ -94,8 +100,8 @@ def predict_paths(spec):
 
     def gateway(host):
         for d in ds.values():
-            for value in d["interfaces"].values():
-                if str(ip.ip_interface(value).ip) == host.get("gateway") and access(host["id"], d["id"]):
+            for port, value in d["interfaces"].items():
+                if str(ip.ip_interface(value).ip) == host.get("gateway") and access(host["id"], (d["id"], port)):
                     return d
         return None
 
@@ -163,10 +169,35 @@ def audit(spec, xml, configs=None):
         dev = actual[name]
         check(dev.find("ENGINE/TYPE").get("model") == d["model"], f"{name}: model berbeda")
         check(dev.findtext("ENGINE/POWER") == "true", f"{name}: perangkat tidak menyala")
-        if d["type"] in ("pc", "server"):
-            if "ip" in d:
+        if d["type"] in ("pc", "server", "laptop", "wireless_router"):
+            if d["type"] == "wireless_router":
+                w = d["wireless"]
+                lan = ip.ip_interface(w["lan"])
+                check(dev.findtext("ENGINE/LAN_IP_ADDRESS") == str(lan.ip)
+                      and dev.findtext("ENGINE/LAN_SUBNET_MASK") == str(lan.netmask),
+                      f"{name}: LAN WRT300N berbeda dari spec")
+                check(dev.findtext("ENGINE/WIRELESS_SERVER/WIRELESS_COMMON/SSID") == w["ssid"],
+                      f"{name}: SSID WRT300N berbeda dari spec")
+                check(dev.findtext("ENGINE/DHCP_SERVER/ENABLED") == ("1" if w["dhcp"] else "0"),
+                      f"{name}: status DHCP WRT300N berbeda dari spec")
+                if "internet" in w:
+                    wan = ip.ip_interface(w["internet"])
+                    check(dev.findtext("ENGINE/INTERNET_IP_ADDRESS") == str(wan.ip)
+                          and dev.findtext("ENGINE/INTERNET_SUBNET_MASK") == str(wan.netmask),
+                          f"{name}: IP Internet WRT300N berbeda dari spec")
+                    check(dev.findtext("ENGINE/DEFAULT_GATEWAY") == w.get("gateway", ""),
+                          f"{name}: gateway WRT300N berbeda dari spec")
+            elif "ip" in d:
                 addr = ip.ip_interface(d["ip"])
-                check(any(p.findtext("IP") == str(addr.ip) and p.findtext("SUBNET") == str(addr.netmask) for p in dev.iter("PORT")), f"{name}: IP/mask host berbeda")
+                if "wireless" in d:
+                    profiles = (dev.findall("ENGINE/WIRELESS_CLIENT/PROFILES/WIRELESS_PROFILE")
+                                + dev.findall("ENGINE/WIRELESS_CLIENT/CURRENT_PROFILE/WIRELESS_PROFILE"))
+                    check(any(p.findtext("SSID") == d["wireless"]["ssid"] and
+                              p.findtext("IP_ADDRESS") == str(addr.ip) and
+                              p.findtext("SUBNET_MASK") == str(addr.netmask) for p in profiles),
+                          f"{name}: profil wireless/IP berbeda dari spec")
+                else:
+                    check(any(p.findtext("IP") == str(addr.ip) and p.findtext("SUBNET") == str(addr.netmask) for p in dev.iter("PORT")), f"{name}: IP/mask host berbeda")
                 check((dev.findtext("ENGINE/GATEWAY") or "") == d.get("gateway", ""), f"{name}: gateway host berbeda")
             if d.get("dns"):
                 port = dev.find(".//PORT")

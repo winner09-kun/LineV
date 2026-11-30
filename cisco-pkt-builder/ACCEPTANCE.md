@@ -30,7 +30,7 @@ Waktu sekitar 1,6 detik per contoh pada implementasi template lama adalah hasil 
 
 | ID | Hasil implementasi |
 |---|---|
-| FR-1 | Spec ke XML dan .pkt; round-trip teruji, GUI belum |
+| FR-1 | Spec ke XML dan .pkt; round-trip teruji; pembukaan GUI LAN/BGP teruji pada PT 9.0.0 Windows, konektivitas belum |
 | FR-2 | Router 2911, switch 2960-24TT, PC dan server |
 | FR-3 | Kabel straight/cross otomatis dan override |
 | FR-4 | Hostname dan IPv4/gateway |
@@ -41,11 +41,15 @@ Waktu sekitar 1,6 detik per contoh pada implementasi template lama adalah hasil 
 | FR-9 | Validasi spec/XML dan round-trip |
 | FR-10 | Ringkasan perangkat, tabel IP, link dan file CLI |
 
+## Pembuktian konektivitas berikutnya
+
+Gunakan [checklist runtime](references/runtime-acceptance.md) untuk mencatat identitas artefak, matriks skenario positif/negatif, output CLI, dan hasil ping. Checklist bukan bukti eksekusi; status runtime tetap belum diuji sampai ada observasi Packet Tracer pada artefak yang sama.
+
 ## Batas penerimaan
 
 - Pembukaan GUI LAN/BGP kini terbukti pada PT 9.0.0 Windows. Penerapan seluruh CLI, ping dan BGP Established masih belum diverifikasi; keberhasilan dua preset bukan bukti semua file/versi kompatibel.
 - Instalasi bersih dan pemanggilan oleh orang lain pada Codex/Antigravity belum diuji. Deteksi instalasi Linux/macOS belum diuji.
-- Tiga YAML disertakan. Hasil .pkt/XML dibuat lokal, tidak didistribusikan di GitHub/ZIP. Ini perubahan pengemasan dari PRD agar bahan Cisco tidak ikut dipublikasikan.
+- Empat YAML preset (LAN, VLAN, OSPF, BGP) disertakan. Hasil .pkt/XML dibuat lokal, tidak didistribusikan di GitHub/ZIP. Ini perubahan pengemasan dari PRD agar bahan Cisco tidak ikut dipublikasikan.
 - Cache dan hasil lokal tidak memiliki izin distribusi tambahan dari lisensi kode paket. Jangan unggah otomatis.
 - Metrik 100% file terbuka dan 90% dari 10 skenario belum terbukti. Tiga donor manual buatan sendiri belum dibuat; bootstrap menggunakan contoh bawaan instalasi.
 - Fallback JavaScript belum tersedia; fallback saat gagal adalah spec, ringkasan dan CLI, bukan API PT tebakan.

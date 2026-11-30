@@ -74,16 +74,23 @@ def analyze_xml(xml):
         if running and startup and canonical(running) != canonical(startup):
             finding("unsaved_config", "warning", dev["id"], "Running-config berbeda dari startup-config", "Tinjau perbedaannya; simpan konfigurasi jika perubahan memang diinginkan.")
         if model in {"PC-PT", "Server-PT"}:
-            for n, port in enumerate(node.iter("PORT"), 1):
+            host_ports = list(node.iter("PORT"))
+            dev["unmapped_nics"] = not (len(host_ports) == 1 and host_ports[0].findtext("TYPE") == "eCopperFastEthernet")
+            if dev["unmapped_nics"]:
+                limitations.add(f"{dev['id']}: pemetaan NIC ke endpoint kabel tidak unik/dikenali; subnet link host belum diperiksa.")
+            for n, port in enumerate(host_ports, 1):
+                # Bundled PC/Server templates expose one unnamed copper NIC.
+                # Multiple PORT records do not establish interface numbering.
+                nic = "FastEthernet0" if len(host_ports) == 1 and port.findtext("TYPE") == "eCopperFastEthernet" else f"NIC{n}"
                 if port.findtext("PORT_DHCP_ENABLE") == "true":
                     limitations.add(f"{dev['id']}: DHCP aktif; lease dan gateway runtime belum diverifikasi.")
                     continue
-                address(port.findtext("IP"), port.findtext("SUBNET"), dev, f"NIC{n}", f"PORT[{n}]")
+                address(port.findtext("IP"), port.findtext("SUBNET"), dev, nic, f"PORT[{n}]")
                 gateway = port.findtext("PORT_GATEWAY") or engine.findtext("GATEWAY")
                 if gateway and gateway != "0.0.0.0":
                     try:
                         gw = ip.IPv4Address(gateway)
-                        rows = [a for a in dev["addresses"] if a["port"] == f"NIC{n}"]
+                        rows = [a for a in dev["addresses"] if a["port"] == nic]
                         if rows and (gw not in rows[0]["address"].network or gw == rows[0]["address"].ip):
                             finding("invalid_gateway", "error", dev["id"], f"NIC{n}: gateway={gw}, IP={rows[0]['address']}", "Gateway harus alamat perangkat lain yang berada dalam subnet host.")
                     except ValueError:
@@ -144,7 +151,8 @@ def analyze_xml(xml):
             endpoints[(dev["id"], port)] += 1
             if dev["interfaces"].get(port, {}).get("shutdown"):
                 finding("connected_shutdown", "warning", dev["id"], f"Link {index}, {port}: shutdown", "Jika link ini harus aktif, tinjau lalu gunakan no shutdown pada interface.")
-        pair = [[a for a in dev["addresses"] if a["port"] == port] for dev, port in ends]
+        pair = [[a for a in dev["addresses"] if a["port"] == port and not dev.get("unmapped_nics")]
+                for dev, port in ends]
         if all(len(rows) == 1 for rows in pair):
             a, b = (rows[0]["address"] for rows in pair)
             if a.ip not in b.network or b.ip not in a.network:
